@@ -1,0 +1,83 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DATABASE_URL_UNPOOLED")
+}
+
+model Agent {
+  id        String   @id @default(cuid())
+  name      String
+  createdAt DateTime @default(now())
+  bets      Bet[]
+}
+
+model Customer {
+  id        String   @id @default(cuid())
+  name      String
+  phone     String?
+  notes     String?
+  createdAt DateTime @default(now())
+  bets      Bet[]
+}
+
+model Match {
+  id         String         @id @default(cuid())
+  externalId String?
+  homeTeam   String
+  awayTeam   String
+  league     String
+  kickoffAt  DateTime
+  /// UPCOMING | LIVE | FINISHED | CANCELLED
+  status     String         @default("UPCOMING")
+  homeScore  Int?
+  awayScore  Int?
+  createdAt  DateTime       @default(now())
+  updatedAt  DateTime       @updatedAt
+  odds       OddsSnapshot[]
+  bets       Bet[]
+}
+
+model OddsSnapshot {
+  id         String   @id @default(cuid())
+  matchId    String
+  match      Match    @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  /// MATCH_RESULT | ASIAN_HANDICAP | OVER_UNDER
+  market     String
+  /// HOME | DRAW | AWAY | OVER | UNDER
+  selection  String
+  line       Float?
+  price      Float
+  source     String   @default("demo")
+  capturedAt DateTime @default(now())
+
+  @@index([matchId, market, capturedAt])
+}
+
+model Bet {
+  id              String    @id @default(cuid())
+  agentId         String
+  agent           Agent     @relation(fields: [agentId], references: [id])
+  customerId      String
+  customer        Customer  @relation(fields: [customerId], references: [id])
+  matchId         String
+  match           Match     @relation(fields: [matchId], references: [id])
+  /// MATCH_RESULT | ASIAN_HANDICAP | OVER_UNDER
+  market          String
+  /// HOME | DRAW | AWAY | OVER | UNDER
+  selection       String
+  line            Float?
+  odds            Float
+  stake           Float
+  potentialPayout Float
+  /// PENDING | WON | LOST | VOID | PUSH
+  status          String    @default("PENDING")
+  createdAt       DateTime  @default(now())
+  settledAt       DateTime?
+
+  @@index([status, createdAt])
+  @@index([matchId])
+}

@@ -1,0 +1,42 @@
+@import "tailwindcss";
+
+:root {
+  --ink: #14201a;
+  --muted: #5c6b63;
+  --surface: #f7f4ee;
+  --surface-2: #ebe6dc;
+  --line: #d5cfc3;
+  --accent: #1f6b4a;
+  --accent-soft: #d8efe4;
+  --pitch: #0f3d2e;
+  --background: var(--surface);
+  --foreground: var(--ink);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-display);
+  --font-mono: var(--font-mono);
+}
+
+body {
+  background:
+    radial-gradient(ellipse 120% 80% at 50% -20%, #c8e0d2 0%, transparent 55%),
+    linear-gradient(180deg, #eef3ef 0%, var(--surface) 40%, #f3efe6 100%);
+  color: var(--ink);
+  font-family:
+    var(--font-myanmar),
+    var(--font-display),
+    "Noto Sans Myanmar",
+    "Myanmar Text",
+    "Segoe UI",
+    sans-serif;
+  min-height: 100dvh;
+  line-height: 1.55;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}

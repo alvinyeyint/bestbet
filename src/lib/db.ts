@@ -14,23 +14,22 @@ function createPrismaClient() {
   });
 }
 
-function isCurrentClient(client: PrismaClient | undefined): client is PrismaClient {
-  if (!client) return false;
-  if (globalForPrisma.__bestbetPrismaVersion !== PRISMA_CLIENT_VERSION) {
-    return false;
-  }
-  // Smoke-check fields added after Membership existed.
-  const agentDelegate = (
-    client as unknown as {
-      agentProfile?: { fields?: unknown };
-    }
-  ).agentProfile;
-  return typeof agentDelegate?.findFirst === "function";
+function hasAgentProfileDelegate(client: PrismaClient): boolean {
+  const agentProfile = (client as unknown as Record<string, unknown>).agentProfile;
+  return (
+    typeof agentProfile === "object" &&
+    agentProfile !== null &&
+    typeof (agentProfile as { findFirst?: unknown }).findFirst === "function"
+  );
 }
 
 function getPrismaClient(): PrismaClient {
   const existing = globalForPrisma.__bestbetPrisma;
-  if (isCurrentClient(existing)) return existing;
+  const versionOk = globalForPrisma.__bestbetPrismaVersion === PRISMA_CLIENT_VERSION;
+
+  if (existing && versionOk && hasAgentProfileDelegate(existing)) {
+    return existing;
+  }
 
   if (existing) {
     void existing.$disconnect().catch(() => undefined);

@@ -1,12 +1,11 @@
-"use client";
-
 import Link from "next/link";
-import { useI18n } from "@/components/I18nProvider";
 import {
   formatKickoff,
   matchStatusLabel,
   statusBadgeClass,
 } from "@/lib/format";
+import type { Dictionary } from "@/lib/i18n/dictionaries";
+import type { Locale } from "@/lib/i18n/config";
 
 type MatchCardProps = {
   id: string;
@@ -17,23 +16,26 @@ type MatchCardProps = {
   status: string;
   homeScore?: number | null;
   awayScore?: number | null;
+  locale: Locale;
+  dict: Dictionary;
 };
 
 export function MatchCard(m: MatchCardProps) {
-  const { locale, dict } = useI18n();
   const showScore = m.status === "LIVE" || m.status === "FINISHED";
+  const kickoff = formatKickoff(m.kickoffAt, m.locale);
 
   return (
     <Link
       href={`/matches/${m.id}`}
-      className="block border-b border-[var(--line)] px-4 py-3 transition active:bg-[var(--surface-2)]"
+      prefetch={false}
+      className="list-row block border-b border-[var(--line)] px-4 py-3 active:bg-[var(--surface-2)]"
     >
       <div className="mb-1 flex items-center justify-between gap-2">
         <span className="text-xs text-[var(--muted)]">{m.league}</span>
         <span
           className={`rounded px-1.5 py-0.5 text-[10px] font-semibold tracking-wide ${statusBadgeClass(m.status)}`}
         >
-          {matchStatusLabel(m.status, dict)}
+          {matchStatusLabel(m.status, m.dict)}
         </span>
       </div>
       <div className="flex items-center justify-between gap-3">
@@ -47,15 +49,11 @@ export function MatchCard(m: MatchCardProps) {
             <p>{m.awayScore ?? 0}</p>
           </div>
         ) : (
-          <p className="shrink-0 text-xs text-[var(--muted)]">
-            {formatKickoff(m.kickoffAt, locale)}
-          </p>
+          <p className="shrink-0 text-xs text-[var(--muted)]">{kickoff}</p>
         )}
       </div>
       {showScore && (
-        <p className="mt-1 text-xs text-[var(--muted)]">
-          {formatKickoff(m.kickoffAt, locale)}
-        </p>
+        <p className="mt-1 text-xs text-[var(--muted)]">{kickoff}</p>
       )}
     </Link>
   );

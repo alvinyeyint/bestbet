@@ -1,18 +1,29 @@
 import { NextResponse } from "next/server";
+import {
+  agentBetFilter,
+  requireApiMembership,
+} from "@/lib/auth/session";
 import type { MarketType, Selection } from "@/lib/types";
 import { prisma } from "@/lib/db";
 
 export async function GET(request: Request) {
+  const membership = await requireApiMembership();
+  if (membership instanceof NextResponse) return membership;
+
   const { searchParams } = new URL(request.url);
   const filter = searchParams.get("filter");
+  const scope = agentBetFilter(membership);
+
   const bets = await prisma.bet.findMany({
-    where:
-      filter === "settled"
+    where: {
+      ...scope,
+      ...(filter === "settled"
         ? { status: { not: "PENDING" } }
         : filter === "pending"
           ? { status: "PENDING" }
-          : undefined,
-    include: { customer: true, match: true },
+          : {}),
+    },
+    include: { customer: true, match: true, agent: true },
     orderBy: { createdAt: "desc" },
   });
   return NextResponse.json(bets);
@@ -20,6 +31,16 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
+    const membership = await requireApiMembership();
+    if (membership instanceof NextResponse) return membership;
+
+    if (membership.role === "AGENT" && !membership.agentProfileId) {
+      return NextResponse.json(
+        { error: "Agent profile missing" },
+        { status: 403 },
+      );
+    }
+
     const body = await request.json();
     const {
       matchId,
@@ -29,6 +50,7 @@ export async function POST(request: Request) {
       line,
       odds,
       stake,
+      agentId: bodyAgentId,
     } = body as {
       matchId?: string;
       customerId?: string;
@@ -37,6 +59,7 @@ export async function POST(request: Request) {
       line?: number | null;
       odds?: number;
       stake?: number;
+      agentId?: string;
     };
 
     if (!matchId || !customerId || !market || !selection || !odds || !stake) {
@@ -46,15 +69,34 @@ export async function POST(request: Request) {
       );
     }
     if (stake <= 0 || odds <= 1) {
-      return NextResponse.json({ error: "Invalid stake or odds" }, { status: 400 });
+      return NextResponse.json(
+        { error: "Invalid stake or odds" },
+        { status: 400 },
+      );
     }
 
-    let agent = await prisma.agent.findFirst();
+    const agentId =
+      membership.role === "AGENT"
+        ? membership.agentProfileId!
+        : bodyAgentId || membership.agentProfileId;
+
+    if (!agentId) {
+      return NextResponse.json(
+        { error: "agentId required for admin bets" },
+        { status: 400 },
+      );
+    }
+
+    const agent = await prisma.agentProfile.findFirst({
+      where: { id: agentId, organizationId: membership.organizationId },
+    });
     if (!agent) {
-      agent = await prisma.agent.create({ data: { name: "Default Agent" } });
+      return NextResponse.json({ error: "Agent not found" }, { status: 404 });
     }
 
-    const match = await prisma.match.findUnique({ where: { id: matchId } });
+    const match = await prisma.match.findFirst({
+      where: { id: matchId, organizationId: membership.organizationId },
+    });
     if (!match) {
       return NextResponse.json({ error: "Match not found" }, { status: 404 });
     }
@@ -65,8 +107,25 @@ export async function POST(request: Request) {
       );
     }
 
+    const customer = await prisma.customer.findFirst({
+      where: {
+        id: customerId,
+        organizationId: membership.organizationId,
+        ...(membership.role === "AGENT"
+          ? { createdByAgentId: membership.agentProfileId }
+          : {}),
+      },
+    });
+    if (!customer) {
+      return NextResponse.json(
+        { error: "Customer not found" },
+        { status: 404 },
+      );
+    }
+
     const bet = await prisma.bet.create({
       data: {
+        organizationId: membership.organizationId,
         agentId: agent.id,
         customerId,
         matchId,

@@ -8,37 +8,87 @@ datasource db {
   directUrl = env("DATABASE_URL_UNPOOLED")
 }
 
-model Agent {
+model Organization {
   id        String   @id @default(cuid())
   name      String
+  slug      String   @unique
   createdAt DateTime @default(now())
-  bets      Bet[]
+  updatedAt DateTime @updatedAt
+
+  memberships   Membership[]
+  agentProfiles AgentProfile[]
+  customers     Customer[]
+  matches       Match[]
+  bets          Bet[]
+}
+
+model Membership {
+  id             String        @id @default(cuid())
+  organizationId String
+  organization   Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  /// Neon Auth user id
+  userId         String
+  /// ADMIN | AGENT
+  role           String
+  agentProfileId String?       @unique
+  agentProfile   AgentProfile? @relation(fields: [agentProfileId], references: [id], onDelete: SetNull)
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  @@unique([organizationId, userId])
+  @@index([userId])
+}
+
+model AgentProfile {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name           String
+  email          String?
+  createdAt      DateTime     @default(now())
+
+  membership Membership?
+  bets       Bet[]
+  customers  Customer[]
+
+  @@unique([organizationId, email])
 }
 
 model Customer {
-  id        String   @id @default(cuid())
-  name      String
-  phone     String?
-  notes     String?
-  createdAt DateTime @default(now())
-  bets      Bet[]
+  id               String        @id @default(cuid())
+  organizationId   String
+  organization     Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdByAgentId String?
+  createdByAgent   AgentProfile? @relation(fields: [createdByAgentId], references: [id], onDelete: SetNull)
+  name             String
+  phone            String?
+  notes            String?
+  createdAt        DateTime      @default(now())
+  bets             Bet[]
+
+  @@index([organizationId, createdByAgentId])
 }
 
 model Match {
-  id         String         @id @default(cuid())
-  externalId String?
-  homeTeam   String
-  awayTeam   String
-  league     String
-  kickoffAt  DateTime
+  id             String         @id @default(cuid())
+  organizationId String
+  organization   Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  externalId     String?
+  homeTeam       String
+  awayTeam       String
+  league         String
+  kickoffAt      DateTime
   /// UPCOMING | LIVE | FINISHED | CANCELLED
-  status     String         @default("UPCOMING")
-  homeScore  Int?
-  awayScore  Int?
-  createdAt  DateTime       @default(now())
-  updatedAt  DateTime       @updatedAt
-  odds       OddsSnapshot[]
-  bets       Bet[]
+  status         String         @default("UPCOMING")
+  homeScore      Int?
+  awayScore      Int?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  odds           OddsSnapshot[]
+  bets           Bet[]
+
+  @@index([organizationId, status, kickoffAt])
+  @@unique([organizationId, externalId])
 }
 
 model OddsSnapshot {
@@ -58,13 +108,15 @@ model OddsSnapshot {
 }
 
 model Bet {
-  id              String    @id @default(cuid())
+  id              String        @id @default(cuid())
+  organizationId  String
+  organization    Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   agentId         String
-  agent           Agent     @relation(fields: [agentId], references: [id])
+  agent           AgentProfile  @relation(fields: [agentId], references: [id])
   customerId      String
-  customer        Customer  @relation(fields: [customerId], references: [id])
+  customer        Customer      @relation(fields: [customerId], references: [id])
   matchId         String
-  match           Match     @relation(fields: [matchId], references: [id])
+  match           Match         @relation(fields: [matchId], references: [id])
   /// MATCH_RESULT | ASIAN_HANDICAP | OVER_UNDER
   market          String
   /// HOME | DRAW | AWAY | OVER | UNDER
@@ -74,10 +126,11 @@ model Bet {
   stake           Float
   potentialPayout Float
   /// PENDING | WON | LOST | VOID | PUSH
-  status          String    @default("PENDING")
-  createdAt       DateTime  @default(now())
+  status          String        @default("PENDING")
+  createdAt       DateTime      @default(now())
   settledAt       DateTime?
 
-  @@index([status, createdAt])
+  @@index([organizationId, status, createdAt])
+  @@index([organizationId, agentId, createdAt])
   @@index([matchId])
 }

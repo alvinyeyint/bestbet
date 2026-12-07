@@ -1,4 +1,8 @@
 import Link from "next/link";
+import {
+  agentBetFilter,
+  requireMembership,
+} from "@/lib/auth/session";
 import { prisma } from "@/lib/db";
 import {
   betStatusLabel,
@@ -19,43 +23,58 @@ export default async function BetsPage({
 }: {
   searchParams: Promise<{ filter?: string }>;
 }) {
+  const membership = await requireMembership();
   const params = await searchParams;
   const { locale, dict } = await getI18n();
   const filter = params.filter === "settled" ? "settled" : "pending";
+  const scope = agentBetFilter(membership);
 
   const bets = await prisma.bet.findMany({
-    where:
-      filter === "pending"
+    where: {
+      ...scope,
+      ...(filter === "pending"
         ? { status: "PENDING" }
-        : { status: { not: "PENDING" } },
+        : { status: { not: "PENDING" } }),
+    },
     include: {
       customer: true,
       match: true,
+      agent: true,
     },
     orderBy: { createdAt: "desc" },
   });
 
   return (
     <div>
-      <div className="flex gap-1 px-4 pt-4">
-        {(
-          [
-            { key: "pending", label: dict.filterPending },
-            { key: "settled", label: dict.filterSettled },
-          ] as const
-        ).map((tab) => (
+      <div className="flex items-center justify-between gap-2 px-4 pt-4">
+        <div className="flex flex-1 gap-1">
+          {(
+            [
+              { key: "pending", label: dict.filterPending },
+              { key: "settled", label: dict.filterSettled },
+            ] as const
+          ).map((tab) => (
+            <Link
+              key={tab.key}
+              href={`/bets?filter=${tab.key}`}
+              className={`flex-1 rounded-lg px-3 py-2 text-center text-sm font-medium ${
+                filter === tab.key
+                  ? "bg-[var(--surface)] text-[var(--ink)] shadow-sm ring-1 ring-[var(--line)]"
+                  : "text-[var(--muted)]"
+              }`}
+            >
+              {tab.label}
+            </Link>
+          ))}
+        </div>
+        {membership.role === "AGENT" && (
           <Link
-            key={tab.key}
-            href={`/bets?filter=${tab.key}`}
-            className={`flex-1 rounded-lg px-3 py-2 text-center text-sm font-medium ${
-              filter === tab.key
-                ? "bg-[var(--surface)] text-[var(--ink)] shadow-sm ring-1 ring-[var(--line)]"
-                : "text-[var(--muted)]"
-            }`}
+            href="/"
+            className="shrink-0 rounded-lg bg-[var(--accent)] px-3 py-2 text-xs font-semibold text-white"
           >
-            {tab.label}
+            {dict.recordBet}
           </Link>
-        ))}
+        )}
       </div>
 
       <div className="mt-2">
@@ -81,6 +100,9 @@ export default async function BetsPage({
                   {betStatusLabel(bet.status, dict)}
                 </span>
               </div>
+              {membership.role === "ADMIN" && (
+                <p className="text-xs text-[var(--muted)]">{bet.agent.name}</p>
+              )}
               <p className="text-sm text-[var(--ink)]">
                 {bet.match.homeTeam} {dict.vs} {bet.match.awayTeam}
               </p>

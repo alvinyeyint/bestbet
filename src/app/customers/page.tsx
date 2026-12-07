@@ -1,4 +1,9 @@
+import { redirect } from "next/navigation";
 import { CustomerCreateForm } from "@/components/CustomerCreateForm";
+import {
+  agentCustomerFilter,
+  requireMembership,
+} from "@/lib/auth/session";
 import { prisma } from "@/lib/db";
 import { tReplace } from "@/lib/i18n/dictionaries";
 import { getI18n } from "@/lib/i18n/locale";
@@ -6,8 +11,14 @@ import { getI18n } from "@/lib/i18n/locale";
 export const dynamic = "force-dynamic";
 
 export default async function CustomersPage() {
+  const membership = await requireMembership();
+  if (membership.role !== "AGENT") {
+    redirect("/admin");
+  }
+
   const { dict } = await getI18n();
   const customers = await prisma.customer.findMany({
+    where: agentCustomerFilter(membership),
     orderBy: { name: "asc" },
     include: {
       _count: { select: { bets: true } },

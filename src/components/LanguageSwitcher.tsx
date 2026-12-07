@@ -12,7 +12,7 @@ export function LanguageSwitcher() {
   ];
 
   return (
-    <div className="flex rounded-lg border border-[var(--line)] bg-[var(--surface-2)] p-0.5 text-xs font-medium">
+    <div className="flex rounded-lg border border-[var(--line)] bg-[var(--surface-2)] p-0.5 text-[11px] font-medium">
       {options.map((opt) => {
         const active = locale === opt.value;
         return (
@@ -21,9 +21,9 @@ export function LanguageSwitcher() {
             type="button"
             disabled={pending || active}
             onClick={() => setLocale(opt.value)}
-            className={`rounded-md px-2.5 py-1 transition ${
+            className={`min-h-8 rounded-md px-2.5 py-1 active:opacity-80 ${
               active
-                ? "bg-[var(--surface)] text-[var(--ink)] shadow-sm"
+                ? "bg-[var(--surface)] text-[var(--ink)]"
                 : "text-[var(--muted)]"
             } disabled:opacity-70`}
           >

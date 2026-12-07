@@ -1,6 +1,10 @@
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { BetForm } from "@/components/BetForm";
+import {
+  agentCustomerFilter,
+  requireMembership,
+} from "@/lib/auth/session";
 import { prisma } from "@/lib/db";
 import { getI18n } from "@/lib/i18n/locale";
 import { getLatestOdds } from "@/lib/odds/refresh";
@@ -13,6 +17,11 @@ export default async function NewBetPage({
 }: {
   searchParams: Promise<{ matchId?: string }>;
 }) {
+  const membership = await requireMembership();
+  if (membership.role === "AGENT" && !membership.agentProfileId) {
+    redirect("/auth/pending");
+  }
+
   const { matchId } = await searchParams;
   const { dict } = await getI18n();
 
@@ -27,11 +36,16 @@ export default async function NewBetPage({
     );
   }
 
-  const match = await prisma.match.findUnique({ where: { id: matchId } });
+  const match = await prisma.match.findFirst({
+    where: { id: matchId, organizationId: membership.organizationId },
+  });
   if (!match) notFound();
 
   const [customers, odds] = await Promise.all([
-    prisma.customer.findMany({ orderBy: { name: "asc" } }),
+    prisma.customer.findMany({
+      where: agentCustomerFilter(membership),
+      orderBy: { name: "asc" },
+    }),
     getLatestOdds(match.id),
   ]);
 

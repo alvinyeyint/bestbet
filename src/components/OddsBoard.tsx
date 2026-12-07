@@ -1,7 +1,5 @@
-"use client";
-
-import { useI18n } from "@/components/I18nProvider";
 import { formatPrice, marketLabel, selectionLabel } from "@/lib/format";
+import type { Dictionary } from "@/lib/i18n/dictionaries";
 import { tReplace } from "@/lib/i18n/dictionaries";
 import type { MarketType, Selection } from "@/lib/types";
 
@@ -18,18 +16,17 @@ export function OddsBoard({
   odds,
   homeTeam,
   awayTeam,
+  dict,
+  updatedAtLabel,
 }: {
   odds: OddsRow[];
   homeTeam: string;
   awayTeam: string;
+  dict: Dictionary;
+  updatedAtLabel: string | null;
 }) {
-  const { dict, locale } = useI18n();
   const markets: MarketType[] = ["MATCH_RESULT", "ASIAN_HANDICAP", "OVER_UNDER"];
-  const latestAt = odds[0]?.capturedAt
-    ? new Date(odds[0].capturedAt).toLocaleTimeString(
-        locale === "my" ? "my-MM" : "en-GB",
-      )
-    : null;
+  const latestAt = updatedAtLabel;
 
   return (
     <div className="space-y-4">

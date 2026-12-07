@@ -1,13 +1,24 @@
 import { prisma } from "@/lib/db";
-import { DemoOddsProvider, getOddsProvider } from "@/lib/odds/provider";
+import {
+  allowDemoFallback,
+  DemoOddsProvider,
+  getOddsProvider,
+} from "@/lib/odds/provider";
 
 const DEFAULT_MIN_INTERVAL_MS = 15 * 60 * 1000; // 15 minutes
 
-export async function refreshOddsForMatch(matchId: string) {
-  const match = await prisma.match.findUnique({ where: { id: matchId } });
+export async function refreshOddsForMatch(
+  matchId: string,
+  organizationId?: string,
+) {
+  const match = await prisma.match.findFirst({
+    where: {
+      id: matchId,
+      ...(organizationId ? { organizationId } : {}),
+    },
+  });
   if (!match) throw new Error("Match not found");
 
-  // Free tiers / usage limits: don't call the external odds provider too often.
   const minIntervalMs = Number(
     process.env.ODDS_REFRESH_MIN_INTERVAL_MS ?? String(DEFAULT_MIN_INTERVAL_MS),
   );
@@ -31,8 +42,7 @@ export async function refreshOddsForMatch(matchId: string) {
   try {
     odds = await provider.getOdds(key);
   } catch (e) {
-    // If the real odds provider doesn't recognize our current match IDs yet
-    // (e.g. user hasn't synced fixtures from it), keep the UI working.
+    if (!allowDemoFallback()) throw e;
     console.warn(
       "Odds provider failed for match; falling back to demo odds:",
       e instanceof Error ? e.message : e,
@@ -54,30 +64,36 @@ export async function refreshOddsForMatch(matchId: string) {
   return odds.length;
 }
 
-export async function syncFixturesFromProvider() {
+export async function syncFixturesFromProvider(organizationId: string) {
   const provider = getOddsProvider();
 
-  let fixtures;
+  let rows;
   try {
-    fixtures = await provider.getFixtures();
+    rows = provider.getFixturesWithOdds
+      ? await provider.getFixturesWithOdds()
+      : (await provider.getFixtures()).map((f) => ({ ...f, odds: [] }));
   } catch (e) {
+    if (!allowDemoFallback()) throw e;
     console.warn(
       "Fixtures sync failed; falling back to demo fixtures:",
       e instanceof Error ? e.message : e,
     );
-    fixtures = await new DemoOddsProvider().getFixtures();
+    rows = await new DemoOddsProvider().getFixturesWithOdds();
   }
 
   let upserted = 0;
+  let oddsWritten = 0;
 
-  for (const f of fixtures) {
+  for (const f of rows) {
+    let matchId: string | null = null;
+
     if (f.externalId) {
       const existing = await prisma.match.findFirst({
-        where: { externalId: f.externalId },
+        where: { organizationId, externalId: f.externalId },
       });
 
       if (existing) {
-        await prisma.match.update({
+        const updated = await prisma.match.update({
           where: { id: existing.id },
           data: {
             homeTeam: f.homeTeam,
@@ -89,40 +105,65 @@ export async function syncFixturesFromProvider() {
             awayScore: f.awayScore ?? existing.awayScore,
           },
         });
+        matchId = updated.id;
         upserted++;
-        continue;
       }
     }
 
-    await prisma.match.create({
-      data: {
-        externalId: f.externalId,
-        homeTeam: f.homeTeam,
-        awayTeam: f.awayTeam,
-        league: f.league,
-        kickoffAt: f.kickoffAt,
-        status: f.status,
-        homeScore: f.homeScore ?? null,
-        awayScore: f.awayScore ?? null,
-      },
-    });
-    upserted++;
+    if (!matchId) {
+      const created = await prisma.match.create({
+        data: {
+          organizationId,
+          externalId: f.externalId,
+          homeTeam: f.homeTeam,
+          awayTeam: f.awayTeam,
+          league: f.league,
+          kickoffAt: f.kickoffAt,
+          status: f.status,
+          homeScore: f.homeScore ?? null,
+          awayScore: f.awayScore ?? null,
+        },
+      });
+      matchId = created.id;
+      upserted++;
+    }
+
+    if (f.odds?.length) {
+      await prisma.oddsSnapshot.createMany({
+        data: f.odds.map((o) => ({
+          matchId: matchId!,
+          market: o.market,
+          selection: o.selection,
+          line: o.line ?? null,
+          price: o.price,
+          source: o.source,
+        })),
+      });
+      oddsWritten += f.odds.length;
+    }
   }
 
-  return upserted;
+  return { upserted, oddsWritten };
 }
 
-export async function refreshAllActiveOdds() {
-  const matches = await prisma.match.findMany({
-    where: { status: { in: ["UPCOMING", "LIVE"] } },
+export async function refreshAllActiveOdds(organizationId: string) {
+  // Prefer one bulk sync (fixtures+odds) to save Odds API quota.
+  const result = await syncFixturesFromProvider(organizationId);
+  return {
+    matches: result.upserted,
+    snapshots: result.oddsWritten,
+  };
+}
+
+export async function replaceWithLiveOddsData(organizationId: string) {
+  await prisma.bet.deleteMany({ where: { organizationId } });
+  await prisma.oddsSnapshot.deleteMany({
+    where: { match: { organizationId } },
   });
+  await prisma.match.deleteMany({ where: { organizationId } });
+  await prisma.customer.deleteMany({ where: { organizationId } });
 
-  let total = 0;
-  for (const m of matches) {
-    total += await refreshOddsForMatch(m.id);
-  }
-
-  return { matches: matches.length, snapshots: total };
+  return syncFixturesFromProvider(organizationId);
 }
 
 export async function getLatestOdds(matchId: string) {

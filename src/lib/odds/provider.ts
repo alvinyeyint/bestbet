@@ -19,9 +19,13 @@ export type OddsDto = {
   source: string;
 };
 
+export type FixtureWithOdds = FixtureDto & { odds: OddsDto[] };
+
 export interface OddsProvider {
   getFixtures(): Promise<FixtureDto[]>;
   getOdds(matchKey: string): Promise<OddsDto[]>;
+  /** Optional: fixtures + odds in one API pass (preferred for sync). */
+  getFixturesWithOdds?(): Promise<FixtureWithOdds[]>;
 }
 
 function jitter(base: number, spread = 0.08) {
@@ -99,7 +103,6 @@ export class DemoOddsProvider implements OddsProvider {
   }
 
   async getOdds(matchKey: string): Promise<OddsDto[]> {
-    // Deterministic-ish base from key hash so matches differ
     let hash = 0;
     for (let i = 0; i < matchKey.length; i++) {
       hash = (hash + matchKey.charCodeAt(i) * (i + 1)) % 100;
@@ -107,59 +110,28 @@ export class DemoOddsProvider implements OddsProvider {
     const homeBase = 1.7 + (hash % 40) / 100;
     const drawBase = 3.2 + (hash % 30) / 100;
     const awayBase = 4.2 - (hash % 50) / 100;
-
     const ahLine = hash % 2 === 0 ? -0.5 : -0.25;
     const ouLine = hash % 3 === 0 ? 2.5 : 2.75;
 
     return [
-      {
-        market: "MATCH_RESULT",
-        selection: "HOME",
-        price: jitter(homeBase),
-        source: "demo",
-      },
-      {
-        market: "MATCH_RESULT",
-        selection: "DRAW",
-        price: jitter(drawBase),
-        source: "demo",
-      },
-      {
-        market: "MATCH_RESULT",
-        selection: "AWAY",
-        price: jitter(awayBase),
-        source: "demo",
-      },
-      {
-        market: "ASIAN_HANDICAP",
-        selection: "HOME",
-        line: ahLine,
-        price: jitter(1.9),
-        source: "demo",
-      },
-      {
-        market: "ASIAN_HANDICAP",
-        selection: "AWAY",
-        // line stored is always from home team's perspective
-        line: -ahLine,
-        price: jitter(1.95),
-        source: "demo",
-      },
-      {
-        market: "OVER_UNDER",
-        selection: "OVER",
-        line: ouLine,
-        price: jitter(1.88),
-        source: "demo",
-      },
-      {
-        market: "OVER_UNDER",
-        selection: "UNDER",
-        line: ouLine,
-        price: jitter(1.92),
-        source: "demo",
-      },
+      { market: "MATCH_RESULT", selection: "HOME", price: jitter(homeBase), source: "demo" },
+      { market: "MATCH_RESULT", selection: "DRAW", price: jitter(drawBase), source: "demo" },
+      { market: "MATCH_RESULT", selection: "AWAY", price: jitter(awayBase), source: "demo" },
+      { market: "ASIAN_HANDICAP", selection: "HOME", line: ahLine, price: jitter(1.9), source: "demo" },
+      { market: "ASIAN_HANDICAP", selection: "AWAY", line: ahLine, price: jitter(1.95), source: "demo" },
+      { market: "OVER_UNDER", selection: "OVER", line: ouLine, price: jitter(1.85), source: "demo" },
+      { market: "OVER_UNDER", selection: "UNDER", line: ouLine, price: jitter(1.95), source: "demo" },
     ];
+  }
+
+  async getFixturesWithOdds(): Promise<FixtureWithOdds[]> {
+    const fixtures = await this.getFixtures();
+    return Promise.all(
+      fixtures.map(async (f) => ({
+        ...f,
+        odds: await this.getOdds(f.externalId || f.homeTeam),
+      })),
+    );
   }
 }
 
@@ -167,236 +139,218 @@ function normalizeTeamName(name: string) {
   return name.trim().toLowerCase();
 }
 
-/** Odds provider from The Odds API (odds-specific, includes h2h/spreads/totals). */
+const DEFAULT_SOCCER_SPORT_KEYS = [
+  "soccer_epl",
+  "soccer_spain_la_liga",
+  "soccer_italy_serie_a",
+  "soccer_germany_bundesliga",
+  "soccer_france_ligue_one",
+  "soccer_uefa_champs_league",
+  "soccer_uefa_europa_league",
+];
+
+const SPORT_LABELS: Record<string, string> = {
+  soccer_epl: "Premier League",
+  soccer_spain_la_liga: "La Liga",
+  soccer_italy_serie_a: "Serie A",
+  soccer_germany_bundesliga: "Bundesliga",
+  soccer_france_ligue_one: "Ligue 1",
+  soccer_uefa_champs_league: "UEFA Champions League",
+  soccer_uefa_europa_league: "UEFA Europa League",
+};
+
+function sportKeysFromEnv(): string[] {
+  const raw =
+    process.env.ODDS_API_SPORT_KEYS ||
+    process.env.ODDS_API_SPORT_KEY ||
+    DEFAULT_SOCCER_SPORT_KEYS.join(",");
+  return raw
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .filter((k) => k !== "soccer"); // invalid generic key
+}
+
+function parseOddsFromEvent(ev: any, leagueFallback: string): FixtureWithOdds {
+  const now = Date.now();
+  const kickoffAt = new Date(ev.commence_time);
+  const homeTeam = String(ev.home_team ?? "Home");
+  const awayTeam = String(ev.away_team ?? "Away");
+  const league = String(
+    ev.sport_title || leagueFallback || ev.sport_key || "Football",
+  );
+
+  const status: MatchStatus =
+    kickoffAt.getTime() <= now - 3 * 60 * 60 * 1000
+      ? "FINISHED"
+      : kickoffAt.getTime() <= now
+        ? "LIVE"
+        : "UPCOMING";
+
+  const bookmakers: any[] = Array.isArray(ev.bookmakers) ? ev.bookmakers : [];
+  const picked =
+    bookmakers.find((b) => {
+      const m: any[] = Array.isArray(b.markets) ? b.markets : [];
+      const keys = new Set(m.map((x) => x.key));
+      return keys.has("h2h") && (keys.has("spreads") || keys.has("totals"));
+    }) ?? bookmakers[0];
+
+  const source = String(picked?.key ?? picked?.title ?? "the-odds-api");
+  const markets: any[] = Array.isArray(picked?.markets) ? picked.markets : [];
+  const h2h = markets.find((m: any) => m.key === "h2h");
+  const spreads = markets.find((m: any) => m.key === "spreads");
+  const totals = markets.find((m: any) => m.key === "totals");
+  const out: OddsDto[] = [];
+
+  if (h2h?.outcomes) {
+    const teamHome = normalizeTeamName(homeTeam);
+    const teamAway = normalizeTeamName(awayTeam);
+    for (const o of h2h.outcomes) {
+      const name = String(o.name ?? "");
+      const price = Number(o.price);
+      if (!Number.isFinite(price)) continue;
+      const n = normalizeTeamName(name);
+      let selection: Selection = "DRAW";
+      if (n === teamHome) selection = "HOME";
+      else if (n === teamAway) selection = "AWAY";
+      out.push({ market: "MATCH_RESULT", selection, price, source });
+    }
+  }
+
+  if (spreads?.outcomes) {
+    const teamHome = normalizeTeamName(homeTeam);
+    const teamAway = normalizeTeamName(awayTeam);
+    for (const o of spreads.outcomes) {
+      const name = String(o.name ?? "");
+      const price = Number(o.price);
+      const point = Number(o.point);
+      if (!Number.isFinite(price) || !Number.isFinite(point)) continue;
+      const n = normalizeTeamName(name);
+      if (n === teamHome) {
+        out.push({
+          market: "ASIAN_HANDICAP",
+          selection: "HOME",
+          line: point,
+          price,
+          source,
+        });
+      } else if (n === teamAway) {
+        out.push({
+          market: "ASIAN_HANDICAP",
+          selection: "AWAY",
+          line: -point,
+          price,
+          source,
+        });
+      }
+    }
+  }
+
+  if (totals?.outcomes) {
+    for (const o of totals.outcomes) {
+      const name = String(o.name ?? "");
+      const price = Number(o.price);
+      const point = Number(o.point);
+      if (!Number.isFinite(price) || !Number.isFinite(point)) continue;
+      const selection: Selection = name.toLowerCase().includes("over")
+        ? "OVER"
+        : "UNDER";
+      out.push({
+        market: "OVER_UNDER",
+        selection,
+        line: point,
+        price,
+        source,
+      });
+    }
+  }
+
+  return {
+    externalId: String(ev.id),
+    homeTeam,
+    awayTeam,
+    league,
+    kickoffAt,
+    status,
+    homeScore: null,
+    awayScore: null,
+    odds: out,
+  };
+}
+
+/** Odds provider from The Odds API (h2h / spreads / totals). */
 export class TheOddsApiProvider implements OddsProvider {
+  private cache: { at: number; rows: FixtureWithOdds[] } | null = null;
+
   constructor(
     private apiKey: string,
-    private sportKey: string = "soccer",
-    private regionsCsv: string = process.env.ODDS_API_REGIONS ?? "us,uk,eu",
+    private sportKeys: string[] = sportKeysFromEnv(),
+    private regionsCsv: string = process.env.ODDS_API_REGIONS ?? "uk,eu",
     private bookmakersCsv?: string,
   ) {}
 
-  private async fetchEvents(): Promise<any[]> {
+  private async fetchSportEvents(sportKey: string): Promise<any[]> {
     const params = new URLSearchParams({
+      apiKey: this.apiKey,
       regions: this.regionsCsv,
       markets: "h2h,spreads,totals",
       oddsFormat: "decimal",
       dateFormat: "iso",
     });
-
     if (this.bookmakersCsv) params.set("bookmakers", this.bookmakersCsv);
 
-    params.set("apiKey", this.apiKey);
-
-    const url = `https://api.the-odds-api.com/v4/sports/${this.sportKey}/odds?${params.toString()}`;
-    const res = await fetch(url, { next: { revalidate: 60 } });
-    if (!res.ok) throw new Error(`The Odds API failed: ${res.status}`);
-
-    const json = (await res.json()) as any;
+    const url = `https://api.the-odds-api.com/v4/sports/${sportKey}/odds?${params}`;
+    const res = await fetch(url, { cache: "no-store" });
+    if (res.status === 404) return [];
+    if (!res.ok) {
+      const body = await res.text().catch(() => "");
+      throw new Error(
+        `The Odds API ${sportKey} failed: ${res.status} ${body.slice(0, 200)}`,
+      );
+    }
+    const json = (await res.json()) as unknown;
     return Array.isArray(json) ? json : [];
   }
 
+  async getFixturesWithOdds(): Promise<FixtureWithOdds[]> {
+    if (this.cache && Date.now() - this.cache.at < 60_000) {
+      return this.cache.rows;
+    }
+
+    const keys =
+      this.sportKeys.length > 0 ? this.sportKeys : DEFAULT_SOCCER_SPORT_KEYS;
+    const rows: FixtureWithOdds[] = [];
+    const seen = new Set<string>();
+
+    for (const sportKey of keys) {
+      const events = await this.fetchSportEvents(sportKey);
+      const leagueFallback = SPORT_LABELS[sportKey] || sportKey;
+      for (const ev of events) {
+        const parsed = parseOddsFromEvent(ev, leagueFallback);
+        if (!parsed.externalId || seen.has(parsed.externalId)) continue;
+        seen.add(parsed.externalId);
+        rows.push(parsed);
+      }
+    }
+
+    rows.sort((a, b) => a.kickoffAt.getTime() - b.kickoffAt.getTime());
+    this.cache = { at: Date.now(), rows };
+    return rows;
+  }
+
   async getFixtures(): Promise<FixtureDto[]> {
-    const events = await this.fetchEvents();
-    const now = Date.now();
-
-    return events.slice(0, 40).map((ev) => {
-      const kickoffAt = new Date(ev.commence_time);
-      const hasScores =
-        ev.scores && ev.scores.home != null && ev.scores.away != null;
-
-      const status: MatchStatus = hasScores
-        ? "FINISHED"
-        : kickoffAt.getTime() <= now - 10 * 60 * 1000
-          ? "LIVE"
-          : "UPCOMING";
-
-      const homeTeam: string =
-        ev.home_team ?? ev.teams?.home ?? (ev.home_team ?? "Home");
-      const awayTeam: string =
-        ev.away_team ?? ev.teams?.away ?? (ev.away_team ?? "Away");
-      const league: string = ev.league ?? this.sportKey;
-
-      const homeScore = hasScores ? ev.scores.home : null;
-      const awayScore = hasScores ? ev.scores.away : null;
-
-      return {
-        externalId: String(ev.id),
-        homeTeam,
-        awayTeam,
-        league,
-        kickoffAt,
-        status,
-        homeScore,
-        awayScore,
-      };
-    });
+    const rows = await this.getFixturesWithOdds();
+    return rows.map(({ odds: _odds, ...fixture }) => fixture);
   }
 
   async getOdds(matchKey: string): Promise<OddsDto[]> {
-    const events = await this.fetchEvents();
-    const ev = events.find((e) => String(e.id) === matchKey);
-    if (!ev) throw new Error("Match not found in odds provider response");
-
-    const homeTeam = String(ev.home_team ?? "");
-    const awayTeam = String(ev.away_team ?? "");
-
-    const bookmakers: any[] = Array.isArray(ev.bookmakers) ? ev.bookmakers : [];
-
-    const picked =
-      bookmakers.find((b) => {
-        const m: any[] = Array.isArray(b.markets) ? b.markets : [];
-        const keys = new Set(m.map((x) => x.key));
-        return keys.has("h2h") && keys.has("spreads") && keys.has("totals");
-      }) ?? bookmakers[0];
-
-    const source = picked?.key ?? picked?.title ?? "the-odds-api";
-    const markets: any[] = Array.isArray(picked?.markets) ? picked.markets : [];
-
-    const h2h = markets.find((m: any) => m.key === "h2h");
-    const spreads = markets.find((m: any) => m.key === "spreads");
-    const totals = markets.find((m: any) => m.key === "totals");
-
-    const out: OddsDto[] = [];
-
-    // 1X2 (h2h)
-    if (h2h?.outcomes) {
-      const teamHome = normalizeTeamName(homeTeam);
-      const teamAway = normalizeTeamName(awayTeam);
-
-      for (const o of h2h.outcomes) {
-        const name = String(o.name ?? "");
-        const price = Number(o.price);
-        if (!Number.isFinite(price)) continue;
-
-        const n = normalizeTeamName(name);
-        let selection: Selection = "DRAW";
-        if (n === teamHome) selection = "HOME";
-        else if (n === teamAway) selection = "AWAY";
-
-        out.push({
-          market: "MATCH_RESULT",
-          selection,
-          price,
-          source,
-        });
-      }
-    }
-
-    // Asian Handicap (spreads)
-    if (spreads?.outcomes) {
-      const teamHome = normalizeTeamName(homeTeam);
-      const teamAway = normalizeTeamName(awayTeam);
-
-      for (const o of spreads.outcomes) {
-        const name = String(o.name ?? "");
-        const price = Number(o.price);
-        const point = Number(o.point);
-        if (!Number.isFinite(price) || !Number.isFinite(point)) continue;
-
-        const n = normalizeTeamName(name);
-        if (n === teamHome) {
-          out.push({
-            market: "ASIAN_HANDICAP",
-            selection: "HOME",
-            // line is always from home team's perspective
-            line: point,
-            price,
-            source,
-          });
-        } else if (n === teamAway) {
-          out.push({
-            market: "ASIAN_HANDICAP",
-            selection: "AWAY",
-            // away outcome point is from away perspective, convert to home-perspective line
-            line: -point,
-            price,
-            source,
-          });
-        }
-      }
-    }
-
-    // Over/Under (totals)
-    if (totals?.outcomes) {
-      for (const o of totals.outcomes) {
-        const name = String(o.name ?? "");
-        const price = Number(o.price);
-        const point = Number(o.point);
-        if (!Number.isFinite(price) || !Number.isFinite(point)) continue;
-
-        const lower = name.toLowerCase();
-        const selection: Selection = lower.includes("over") ? "OVER" : "UNDER";
-
-        out.push({
-          market: "OVER_UNDER",
-          selection,
-          line: point,
-          price,
-          source,
-        });
-      }
-    }
-
-    if (out.length === 0) {
+    const rows = await this.getFixturesWithOdds();
+    const row = rows.find((r) => r.externalId === matchKey);
+    if (!row) throw new Error("Match not found in odds provider response");
+    if (row.odds.length === 0) {
       throw new Error("Odds markets not found in odds provider response");
     }
-
-    return out;
-  }
-}
-
-/** Optional API-Football provider — fixtures only when FOOTBALL_API_KEY is set. */
-export class ApiFootballProvider implements OddsProvider {
-  constructor(private apiKey: string) {}
-
-  async getFixtures(): Promise<FixtureDto[]> {
-    const today = new Date().toISOString().slice(0, 10);
-    const res = await fetch(
-      `https://v3.football.api-sports.io/fixtures?date=${today}`,
-      {
-        headers: { "x-apisports-key": this.apiKey },
-        next: { revalidate: 60 },
-      },
-    );
-    if (!res.ok) throw new Error(`API-Football fixtures failed: ${res.status}`);
-
-    const json = (await res.json()) as {
-      response?: Array<{
-        fixture: { id: number; date: string; status: { short: string } };
-        league: { name: string };
-        teams: { home: { name: string }; away: { name: string } };
-        goals: { home: number | null; away: number | null };
-      }>;
-    };
-
-    return (json.response ?? []).slice(0, 30).map((row) => {
-      const short = row.fixture.status.short;
-      let status: MatchStatus = "UPCOMING";
-      if (["1H", "2H", "HT", "ET", "BT", "P", "LIVE"].includes(short)) {
-        status = "LIVE";
-      } else if (["FT", "AET", "PEN"].includes(short)) {
-        status = "FINISHED";
-      } else if (["CANC", "ABD", "AWD", "WO"].includes(short)) {
-        status = "CANCELLED";
-      }
-
-      return {
-        externalId: String(row.fixture.id),
-        homeTeam: row.teams.home.name,
-        awayTeam: row.teams.away.name,
-        league: row.league.name,
-        kickoffAt: new Date(row.fixture.date),
-        status,
-        homeScore: row.goals.home,
-        awayScore: row.goals.away,
-      };
-    });
-  }
-
-  async getOdds(matchKey: string): Promise<OddsDto[]> {
-    // Fall back to demo-style odds keyed by fixture id until a bookmaker mapping is configured.
-    return new DemoOddsProvider().getOdds(matchKey);
+    return row.odds;
   }
 }
 
@@ -405,14 +359,18 @@ export function getOddsProvider(): OddsProvider {
   if (oddsApiKey) {
     return new TheOddsApiProvider(
       oddsApiKey,
-      process.env.ODDS_API_SPORT_KEY ?? "soccer",
-      process.env.ODDS_API_REGIONS ?? "us,uk,eu",
-      process.env.ODDS_API_BOOKMAKER ?? undefined,
+      sportKeysFromEnv(),
+      process.env.ODDS_API_REGIONS ?? "uk,eu",
+      process.env.ODDS_API_BOOKMAKER || undefined,
     );
   }
 
-  const footballKey = process.env.FOOTBALL_API_KEY;
-  if (footballKey) return new ApiFootballProvider(footballKey);
-
   return new DemoOddsProvider();
+}
+
+export function allowDemoFallback() {
+  if (process.env.ODDS_ALLOW_DEMO_FALLBACK === "true") return true;
+  if (process.env.ODDS_ALLOW_DEMO_FALLBACK === "false") return false;
+  // Real key configured → never silently inject fake rates.
+  return !process.env.ODDS_API_KEY;
 }

@@ -2,16 +2,89 @@ import type { Dictionary } from "@/lib/i18n/dictionaries";
 import type { Locale } from "@/lib/i18n/config";
 import type { MarketType, Selection } from "@/lib/types";
 
+const APP_TZ = "Asia/Yangon";
+
+function localeTag(locale: Locale) {
+  return locale === "my" ? "my-MM" : "en-GB";
+}
+
+function yangonParts(
+  date: Date,
+  options: Intl.DateTimeFormatOptions,
+  locale: Locale,
+) {
+  return new Intl.DateTimeFormat(localeTag(locale), {
+    ...options,
+    timeZone: APP_TZ,
+  }).formatToParts(date);
+}
+
+function part(
+  parts: Intl.DateTimeFormatPart[],
+  type: Intl.DateTimeFormatPartTypes,
+) {
+  return parts.find((p) => p.type === type)?.value ?? "";
+}
+
+function isSameYangonMonth(a: Date, b: Date) {
+  const opts: Intl.DateTimeFormatOptions = {
+    year: "numeric",
+    month: "numeric",
+  };
+  const ap = yangonParts(a, opts, "en");
+  const bp = yangonParts(b, opts, "en");
+  return part(ap, "year") === part(bp, "year") && part(ap, "month") === part(bp, "month");
+}
+
 export function formatKickoff(date: Date | string, locale: Locale = "my") {
   const d = typeof date === "string" ? new Date(date) : date;
-  const tag = locale === "my" ? "my-MM" : "en-GB";
-  return d.toLocaleString(tag, {
-    weekday: "short",
-    month: "short",
-    day: "numeric",
+  const now = new Date();
+  const showMonth = !isSameYangonMonth(d, now);
+
+  // Myanmar: full month name when shown. English: short month is enough.
+  const parts = yangonParts(
+    d,
+    {
+      weekday: "short",
+      ...(showMonth
+        ? { month: locale === "my" ? "long" : "short" }
+        : {}),
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: locale !== "my",
+    },
+    locale,
+  );
+
+  const weekday = part(parts, "weekday");
+  const day = part(parts, "day");
+  const month = showMonth ? part(parts, "month") : "";
+  const hour = part(parts, "hour");
+  const minute = part(parts, "minute");
+  const dayPeriod = part(parts, "dayPeriod");
+
+  if (locale === "my") {
+    // e.g. "၈ ရက် တနင်္လာ ၁၇:၅၂" or with month "ဒီဇင်ဘာ ၈ ရက် တနင်္လာ ၁၇:၅၂"
+    const dayLabel = day ? `${day} ရက်` : "";
+    const dateBits = [month, dayLabel, weekday].filter(Boolean).join(" ");
+    return `${dateBits} ${hour}:${minute}`;
+  }
+
+  const dateBits = [weekday, month, day].filter(Boolean).join(" ");
+  const time = dayPeriod
+    ? `${hour}:${minute} ${dayPeriod}`
+    : `${hour}:${minute}`;
+  return `${dateBits}, ${time}`;
+}
+
+export function formatTime(date: Date | string, locale: Locale = "my") {
+  const d = typeof date === "string" ? new Date(date) : date;
+  return new Intl.DateTimeFormat(localeTag(locale), {
     hour: "2-digit",
     minute: "2-digit",
-  });
+    timeZone: "Asia/Yangon",
+  }).format(d);
 }
 
 export function formatPrice(price: number) {

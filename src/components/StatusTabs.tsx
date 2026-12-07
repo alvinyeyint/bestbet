@@ -1,13 +1,15 @@
-"use client";
-
 import Link from "next/link";
-import { useI18n } from "@/components/I18nProvider";
+import type { Dictionary } from "@/lib/i18n/dictionaries";
 
 const tabs = ["UPCOMING", "LIVE", "FINISHED"] as const;
 
-export function StatusTabs({ active }: { active: string }) {
-  const { dict } = useI18n();
-
+export function StatusTabs({
+  active,
+  dict,
+}: {
+  active: string;
+  dict: Dictionary;
+}) {
   return (
     <div className="flex gap-1 rounded-xl bg-[var(--surface-2)] p-1">
       {tabs.map((key) => {
@@ -16,9 +18,10 @@ export function StatusTabs({ active }: { active: string }) {
           <Link
             key={key}
             href={`/?status=${key}`}
-            className={`flex-1 rounded-lg px-2 py-2 text-center text-sm font-medium transition ${
+            prefetch={false}
+            className={`flex min-h-10 flex-1 items-center justify-center rounded-lg px-2 text-center text-sm font-medium active:opacity-80 ${
               isActive
-                ? "bg-[var(--surface)] text-[var(--ink)] shadow-sm"
+                ? "bg-[var(--surface)] text-[var(--ink)]"
                 : "text-[var(--muted)]"
             }`}
           >

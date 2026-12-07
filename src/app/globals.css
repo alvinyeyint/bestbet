@@ -11,32 +11,50 @@
   --pitch: #0f3d2e;
   --background: var(--surface);
   --foreground: var(--ink);
+  --tap: transparent;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --font-sans: var(--font-display);
-  --font-mono: var(--font-mono);
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
 
 body {
-  background:
-    radial-gradient(ellipse 120% 80% at 50% -20%, #c8e0d2 0%, transparent 55%),
-    linear-gradient(180deg, #eef3ef 0%, var(--surface) 40%, #f3efe6 100%);
+  background: var(--surface);
   color: var(--ink);
   font-family:
     var(--font-myanmar),
     var(--font-display),
-    "Noto Sans Myanmar",
     "Myanmar Text",
-    "Segoe UI",
+    system-ui,
     sans-serif;
   min-height: 100dvh;
-  line-height: 1.55;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: var(--tap);
+  touch-action: manipulation;
+  overscroll-behavior-y: contain;
 }
 
 a {
   color: inherit;
   text-decoration: none;
+}
+
+button,
+a,
+[role="button"] {
+  touch-action: manipulation;
+}
+
+/* Cheaper list scrolling on long match/bet feeds */
+.list-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 76px;
 }

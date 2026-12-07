@@ -1,8 +1,10 @@
 "use client";
 
+import { Suspense } from "react";
 import { usePathname } from "next/navigation";
 import { BottomNav } from "@/components/BottomNav";
 import { LanguageSwitcher } from "@/components/LanguageSwitcher";
+import { RouteProgress } from "@/components/RouteProgress";
 import { SignOutButton } from "@/components/SignOutButton";
 import { useI18n } from "@/components/I18nProvider";
 import type { Role } from "@/lib/auth/roles";
@@ -26,6 +28,9 @@ export function AppChrome({
 
   return (
     <div className="mx-auto flex min-h-dvh max-w-lg flex-col pb-[calc(3.75rem+env(safe-area-inset-bottom))]">
+      <Suspense fallback={null}>
+        <RouteProgress />
+      </Suspense>
       <header className="sticky top-0 z-30 border-b border-[var(--line)] bg-[var(--surface)] px-4 pb-2.5 pt-[max(0.75rem,env(safe-area-inset-top))]">
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">

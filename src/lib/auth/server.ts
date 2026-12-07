@@ -4,5 +4,7 @@ export const auth = createNeonAuth({
   baseUrl: process.env.NEON_AUTH_BASE_URL!,
   cookies: {
     secret: process.env.NEON_AUTH_COOKIE_SECRET!,
+    // Cache signed session payload so proxy/layout avoid a remote auth hit every nav.
+    sessionDataTtl: 300,
   },
 });

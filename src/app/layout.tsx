@@ -19,7 +19,7 @@ const myanmar = Noto_Sans_Myanmar({
   subsets: ["myanmar"],
   weight: ["400", "600"],
   display: "swap",
-  preload: true,
+  preload: false,
 });
 
 export const metadata: Metadata = {

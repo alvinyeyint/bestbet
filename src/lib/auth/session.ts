@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { redirect } from "next/navigation";
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth/server";
@@ -68,25 +69,28 @@ async function ensureMembership(user: {
   throw new Error("NO_MEMBERSHIP");
 }
 
-export async function getAppMembership(): Promise<AppMembership | null> {
-  const { data: session } = await auth.getSession();
-  if (!session?.user?.id) return null;
-  try {
-    return await ensureMembership(session.user);
-  } catch {
-    return null;
-  }
-}
+/** One session/membership lookup per request (layout + page share it). */
+export const getAppMembership = cache(
+  async (): Promise<AppMembership | null> => {
+    const { data: session } = await auth.getSession();
+    if (!session?.user?.id) return null;
+    try {
+      return await ensureMembership(session.user);
+    } catch {
+      return null;
+    }
+  },
+);
 
-export async function requireMembership(): Promise<AppMembership> {
-  const { data: session } = await auth.getSession();
-  if (!session?.user?.id) redirect("/auth/sign-in");
-  try {
-    return await ensureMembership(session.user);
-  } catch {
+export const requireMembership = cache(async (): Promise<AppMembership> => {
+  const membership = await getAppMembership();
+  if (!membership) {
+    const { data: session } = await auth.getSession();
+    if (!session?.user?.id) redirect("/auth/sign-in");
     redirect("/auth/pending");
   }
-}
+  return membership;
+});
 
 export async function requireRole(role: Role | Role[]): Promise<AppMembership> {
   const membership = await requireMembership();
